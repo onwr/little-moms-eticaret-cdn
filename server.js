@@ -31,9 +31,16 @@ const authorize = (req, res, next) => {
     token = xToken;
   }
 
+  console.log('--- CDN Auth Debug ---');
+  console.log('Headers:', JSON.stringify(req.headers));
+  console.log('Received Token:', token);
+  console.log('Expected Token:', CDN_UPLOAD_TOKEN);
+
   if (!token || token !== CDN_UPLOAD_TOKEN) {
+    console.log('Auth Failed: Token mismatch or missing.');
     return res.status(401).json({ message: 'Unauthorized token.' });
   }
+  console.log('Auth Success: Tokens match.');
   next();
 };
 
