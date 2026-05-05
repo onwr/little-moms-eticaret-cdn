@@ -19,22 +19,25 @@ app.use(express.json());
 // Statik Dosyalar (Mevcut public klasörünü sunmaya devam eder)
 app.use(express.static('public'));
 
-// Token Kontrolü (PHP bearer_token mantığı)
+// Token Kontrolü (Header veya Body'den gelebilir)
 const authorize = (req, res, next) => {
   const authHeader = req.headers.authorization;
   const xToken = req.headers['x-cdn-token'];
+  const bodyToken = req.body?.token; // FormData içinden gelebilir (multer sonrası)
+  
   let token = null;
 
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     token = authHeader.substring(7);
   } else if (xToken) {
     token = xToken;
+  } else if (bodyToken) {
+    token = bodyToken;
   }
 
   console.log('--- CDN Auth Debug ---');
-  console.log('Headers:', JSON.stringify(req.headers));
-  console.log('Received Token:', token);
-  console.log('Expected Token:', CDN_UPLOAD_TOKEN);
+  console.log('Received Token:', token ? '***' + token.slice(-4) : 'null');
+  console.log('Expected Token:', '***' + CDN_UPLOAD_TOKEN.slice(-4));
 
   if (!token || token !== CDN_UPLOAD_TOKEN) {
     console.log('Auth Failed: Token mismatch or missing.');
@@ -58,14 +61,11 @@ const upload = multer({
   }
 });
 
-// Upload Endpoint
-app.post('/upload.php', authorize, upload.single('file'), async (req, res) => {
+// Upload Endpoint (authorize artık multer'dan SONRA çalışmalı ki body'e erişebilsin)
+app.post('/upload.php', upload.single('file'), authorize, async (req, res) => {
   try {
-    const productId = req.body.productId;
-    if (!productId || !/^\d+$/.test(productId)) {
-      return res.status(422).json({ message: 'productId is required and must be numeric.' });
-    }
-
+    const folderName = req.body.productId || req.body.folder || 'general';
+    
     if (!req.file) {
       return res.status(422).json({ message: 'file is required.' });
     }
@@ -74,7 +74,7 @@ app.post('/upload.php', authorize, upload.single('file'), async (req, res) => {
     const uniqueName = `${crypto.randomBytes(16).toString('hex')}${ext}`;
     
     // Klasör Yolları
-    const productDir = path.join(__dirname, 'public', 'products', productId);
+    const productDir = path.join(__dirname, 'public', 'products', folderName);
     const thumbDir = path.join(productDir, 'thumbnail');
     const mediumDir = path.join(productDir, 'medium');
 
@@ -100,14 +100,15 @@ app.post('/upload.php', authorize, upload.single('file'), async (req, res) => {
       .resize(800, 800, { fit: 'inside', withoutEnlargement: true })
       .toFile(mediumPath);
 
-    // Yanıt
-    const relativeOriginal = `/products/${productId}/${uniqueName}`;
-    const relativeThumb = `/products/${productId}/thumbnail/${uniqueName}`;
-    const relativeMedium = `/products/${productId}/medium/${uniqueName}`;
+    // Yanıt (storage.ts result.url bekliyor, onu da ekleyelim)
+    const relativeOriginal = `/products/${folderName}/${uniqueName}`;
+    const relativeThumb = `/products/${folderName}/thumbnail/${uniqueName}`;
+    const relativeMedium = `/products/${folderName}/medium/${uniqueName}`;
 
     res.json({
       message: 'Upload successful.',
-      productId: parseInt(productId),
+      url: relativeOriginal, // storage.ts için ana URL
+      folder: folderName,
       filename: uniqueName,
       paths: {
         original: relativeOriginal,
